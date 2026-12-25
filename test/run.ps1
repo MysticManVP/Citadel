@@ -16,7 +16,7 @@ $csc = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\MSBuild\Curr
     Select-Object -First 1
 if (-not $csc) { throw 'Roslyn csc.exe not found' }
 $fw = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
-$refs = 'mscorlib','System','System.Core','System.Security','System.Web.Extensions','System.Net.Http','System.Windows.Forms','System.Drawing','System.Management' |
+$refs = 'mscorlib','Microsoft.CSharp','System','System.Core','System.Security','System.Web.Extensions','System.Net.Http','System.Windows.Forms','System.Drawing','System.Management' |
     ForEach-Object { "/r:$fw\$_.dll" }
 if ($Engine) { $engineFiles = @(Get-ChildItem $Engine | ForEach-Object FullName) }
 else { $engineFiles = @(Get-ChildItem "$src\Engine*.cs" -ErrorAction SilentlyContinue | ForEach-Object FullName) }

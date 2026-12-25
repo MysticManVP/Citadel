@@ -369,7 +369,7 @@ namespace CitadelLab
             Idle();
             Limits();
             Security();
-            Resilience();
+            Resilience(); ServerLimits();
             SecurityAndPrivacy();
             StreamingTests();
             DisposeTest();
@@ -1181,6 +1181,65 @@ namespace CitadelLab
                 });
             }
             if (mgr != null) DisconnectLeftovers();
+        }
+
+        /// <summary>What Explorer's own "This PC" shows, which is not the same as the drives that exist.</summary>
+        static List<string> ExplorerDrives()
+        {
+            var r = new List<string>();
+            var t = new Thread(() =>
+            {
+                dynamic sh = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application"));
+                foreach (dynamic w in sh.Windows())
+                    try { if (((string)w.Document.Folder.Self.Path).Contains("20D04FE0")) foreach (dynamic i in w.Document.Folder.Items()) r.Add(((string)i.Path).ToUpperInvariant()); }
+                    catch (Exception) { }
+            });
+            t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(20000);
+            return r;
+        }
+
+        static void ServerLimits()
+        {
+            Test("resilience.server_allows_few_logins.ftps-explicit", 300, () =>
+            {
+                var said = new List<string>(); Action<string, DriveStatus> note = (id, s) => { lock (said) said.Add(s.State.ToString()); };
+                using (var m = new Mount("ftps-explicit"))
+                {
+                    var names = Enumerable.Range(0, 8).Select(i => "f" + i + ".bin").ToArray();
+                    var hashes = names.Select(n => WriteRandom(m.H(n), 12 * MB)).ToArray();
+                    Until(() => Directory.GetFiles(m.Dir).Length == 9, 30, "the files show up");
+                    int before = m.S.Proxy.Refused;
+                    m.S.Proxy.MaxLogins = 3; mgr.StatusChanged += note;
+                    try
+                    {
+                        for (int round = 0; round < 3; round++)
+                            Parallel.For(0, 8, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
+                            { string to = Path.Combine(work, "few" + i); File.Copy(m.D(names[i]), to, true); Check(Hash(to) == hashes[i], names[i] + " arrived damaged"); });
+                        File.WriteAllText(m.D("up.txt"), "sent"); Until(() => File.ReadAllText(m.H("up.txt")) == "sent", 60, "upload");
+                    }
+                    finally { mgr.StatusChanged -= note; m.S.Proxy.MaxLogins = 0; }
+                    int refused = m.S.Proxy.Refused - before;
+                    Check(refused > 0, "the server never refused a login; test not meaningful");
+                    lock (said) Check(said.All(x => x == "Connected"), "the drive dropped: " + string.Join(",", said.Distinct()));
+                    return "24 copies intact with 3 logins allowed; " + refused + " refused, drive stayed connected";
+                }
+            });
+            Test("cleanup.explorer_forgets_closed_drives", 200, () =>
+            {
+                string letter, key = @"Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2"; bool shown;
+                using (var m = new Mount("sftp"))
+                {
+                    letter = m.C.DriveLetter.Substring(0, 1) + ":\\";
+                    shown = ExplorerDrives().Count > 0;
+                    if (shown) Until(() => ExplorerDrives().Contains(letter), 20, "Explorer shows the drive");
+                }
+                DisconnectLeftovers();
+                Check(!Directory.Exists(letter), "the drive is still there");
+                if (shown) Until(() => !ExplorerDrives().Contains(letter), 10, "Explorer drops the drive");
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key))
+                    Check(!k.GetSubKeyNames().Any(n => n.StartsWith("##Citadel#lab-sftp", StringComparison.OrdinalIgnoreCase)), "Explorer's list of names still has it");
+                return shown ? "gone from the open This PC window and from the list of names" : "gone from the list of names (no This PC window was open to look at)";
+            });
         }
 
         static List<string> EngineRclones()

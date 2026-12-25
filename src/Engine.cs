@@ -35,6 +35,14 @@ namespace Citadel
             System.Threading.ThreadPool.SetMinThreads(Math.Max(workers, 64), Math.Max(io, 32));
             // Leftovers of a crash. Every connect waits for this.
             _startupClean = Task.Run(() => { try { Holding.CleanAll(); } catch (Exception) { } });
+            // The same crash can leave dead drives in Explorer. Letters that are free cannot be anyone's live drive, and
+            // those of remembered network drives are not in the list.
+            EngineTools.Forget(Task.Run(async () =>
+            {
+                await _startupClean.ConfigureAwait(false);
+                ExplorerWatch.ForgetName(null);
+                foreach (string l in FreeDriveLetters()) if (!_disposed) ExplorerWatch.DriveRemoved(l + "\\");
+            }));
             _watch = new ExplorerWatch(() => All().Any(d => d.State == DriveState.Connected), () => _settings.LiveRefreshSeconds,
                 paths => { foreach (var d in All()) d.FoldersOpen(paths); });
             NetworkChange.NetworkAddressChanged += OnNetwork;
@@ -494,7 +502,7 @@ namespace Citadel
             _child.ForgetErrors();
             await Task.Run(() => Holding.PruneFolders(_holding)).ConfigureAwait(false); // rclone starts by creating the server folder's name
             if (!_p.C.ReadOnly) _renames = new RenameGuard(Root, _rc, _fs, Reload);
-            ExplorerWatch.DriveAdded(Root);
+            ExplorerWatch.DriveAdded(Root); _live = true;
         }
 
         async Task Launch(string holding, CancellationToken tok)
@@ -507,7 +515,10 @@ namespace Citadel
             e["RCLONE_CACHE_DIR"] = holding; e["RCLONE_VFS_CACHE_MODE"] = "writes";
             e["RCLONE_VFS_WRITE_BACK"] = "500ms"; e["RCLONE_VFS_CACHE_MAX_AGE"] = "1s"; e["RCLONE_VFS_CACHE_POLL_INTERVAL"] = "1s";
             e["RCLONE_VFS_FAST_FINGERPRINT"] = "true"; e["RCLONE_NO_CHECKSUM"] = "true";
-            e["RCLONE_DIR_CACHE_TIME"] = "5s"; e["RCLONE_POLL_INTERVAL"] = "0"; e["RCLONE_ATTR_TIMEOUT"] = "1s";
+            // Listing a folder takes about five round trips. At 200 ms that is over a second each, and Windows goes through
+            // every folder one by one before it copies a tree, then again while copying. Folders open in Explorer are
+            // refreshed live either way (FoldersOpen).
+            e["RCLONE_DIR_CACHE_TIME"] = far ? "60s" : "5s"; e["RCLONE_POLL_INTERVAL"] = "0"; e["RCLONE_ATTR_TIMEOUT"] = "1s";
             e["RCLONE_TRANSFERS"] = _fewer ? "1" : ftp ? "4" : "8"; e["RCLONE_CHECKERS"] = "4";
             e["RCLONE_LOW_LEVEL_RETRIES"] = "3";
             // Windows sends several reads at once and on a busy PC they arrive out of order. With rclone's usual 20 ms of
@@ -542,11 +553,16 @@ namespace Citadel
             var k = EngineErrors.Classify(line);
             if (k != Fault.None) _lastFault = _p.Explain(line); // the sentence, not the line
             // Never keep trying a refused login: that is how accounts get locked.
-            if (k == Fault.Auth || k == Fault.HostKey || (k == Fault.Certificate) || k == Fault.Busy) { if (_fatal == null) _fatal = _p.Explain(line); }
-            else if (k == Fault.Network) _suspect = true;
-            // rclone 1.69 never recovers from this one by itself (it keeps the dead FTP connection).
-            if (_p.Relay != null && line.IndexOf("use of closed network connection", StringComparison.Ordinal) >= 0 && _fatal == null)
-                _fatal = EngineErrors.Describe(Fault.Network, "", _p.C);
+            if (k == Fault.Auth || k == Fault.HostKey || k == Fault.Certificate || (k == Fault.Busy && !_live)) { if (_fatal == null) _fatal = _p.Explain(line); }
+            // A working drive outlives one refused or broken extra connection: the health check decides.
+            else if (k == Fault.Network || k == Fault.Busy) _suspect = true;
+            // rclone 1.69 can keep a dead FTP connection for good. Then this comes back every time it is used.
+            if (_p.Relay != null && line.IndexOf("use of closed network connection", StringComparison.Ordinal) >= 0)
+            {
+                if (_closedClock.Elapsed.TotalSeconds > 60) _closed = 0;
+                _closedClock.Restart();
+                if (++_closed >= (_live ? 3 : 1) && _fatal == null) _fatal = EngineErrors.Describe(Fault.Network, "", _p.C);
+            }
             // Nor from a write that timed out: TLS refuses every later write on that connection with the same words.
             var m = _p.Relay == null ? Match.Empty : Regex.Match(line, @"write tcp (\S+->\S+): i/o timeout");
             if (m.Success)
@@ -555,7 +571,7 @@ namespace Citadel
                 _deadWrite = m.Groups[1].Value;
             }
         }
-        string _deadWrite = "";
+        string _deadWrite = ""; int _closed; readonly Stopwatch _closedClock = Stopwatch.StartNew(); volatile bool _live;
         public void Suspect(bool woke) { _suspect = true; if (woke) _woke = true; }
 
         public async Task ApplyLimits(long down, long up)
@@ -778,7 +794,7 @@ namespace Citadel
             }
             await Task.Run(() => _child.Dispose()).ConfigureAwait(false);
             _rc.Dispose();
-            ExplorerWatch.DriveRemoved(Root);
+            await Task.Run(() => { ExplorerWatch.DriveRemoved(Root); ExplorerWatch.ForgetName(_name); }).ConfigureAwait(false);
         }
     }
 }

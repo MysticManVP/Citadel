@@ -125,6 +125,7 @@ namespace CitadelLab
     {
         public volatile int DelayMs;          // each direction
         volatile bool blackhole, refuse;
+        public volatile int MaxLogins, Refused; int logins; // explicit FTPS: "421" above this many at once
         public readonly NetStats Stats;
         public readonly int Port;
         readonly TcpListener listener;
@@ -166,7 +167,7 @@ namespace CitadelLab
             get { return refuse; }
             set { refuse = value; if (value) KillAll(); }
         }
-        public void Reset() { DelayMs = 0; CutDownloadAfter = CutUploadAfter = 0; if (blackhole) Blackhole = false; Drop = false; }
+        public void Reset() { DelayMs = 0; MaxLogins = 0; CutDownloadAfter = CutUploadAfter = 0; if (blackhole) Blackhole = false; Drop = false; }
 
         public void KillAll()
         {
@@ -221,6 +222,18 @@ namespace CitadelLab
 
         void ServeFtps(TcpClient client, TcpClient server, Stream down)
         {
+            int now = Interlocked.Increment(ref logins);
+            try
+            {
+                if (MaxLogins > 0 && now > MaxLogins) { Refused++; Refuse(client, server, down); Interlocked.Decrement(ref logins); return; }
+                StartFtps(client, server, down);
+            }
+            catch { Interlocked.Decrement(ref logins); throw; }
+        }
+        static void Refuse(TcpClient client, TcpClient server, Stream down)
+        { Send(down, "421 Too many connections from this address\r\n"); client.Client.Shutdown(SocketShutdown.Send); Thread.Sleep(200); client.Close(); server.Close(); }
+        void StartFtps(TcpClient client, TcpClient server, Stream down)
+        {
             var up = new SslStream(server.GetStream(), false, (a, b, c, d) => true);
             up.AuthenticateAsClient("127.0.0.1", null, SslProtocols.Tls12, false);
             if (explicitTls)
@@ -236,7 +249,7 @@ namespace CitadelLab
             var tls = new SslStream(down, false);
             tls.AuthenticateAsServer(Certificate, false, SslProtocols.Tls12, false);
             // rclone serve ftp answers 550 to PBSZ/PROT although its data channel is TLS; real servers answer 200.
-            Relay(client, server, tls, up, Rewrite, RewriteUp);
+            Relay(client, server, tls, up, Rewrite, RewriteUp, () => Interlocked.Decrement(ref logins));
         }
 
         MemoryStream NewCapture() { var m = new MemoryStream(); lock (wire) wire.Add(m); return m; }
@@ -295,10 +308,10 @@ namespace CitadelLab
 
         sealed class Chunk { public byte[] Data; public double Due; }
 
-        void Relay(TcpClient client, TcpClient server, Stream cs, Stream ss, Func<byte[], byte[]> rewriteDown, Func<byte[], byte[]> rewriteUp = null)
+        void Relay(TcpClient client, TcpClient server, Stream cs, Stream ss, Func<byte[], byte[]> rewriteDown, Func<byte[], byte[]> rewriteUp = null, Action closed = null)
         {
             int[] open = { 2 };
-            Action done = () => { if (Interlocked.Decrement(ref open[0]) == 0) { client.Close(); server.Close(); } };
+            Action done = () => { if (Interlocked.Decrement(ref open[0]) == 0) { client.Close(); server.Close(); if (closed != null) closed(); } };
             Pump(cs, ss, server, true, rewriteUp, done);
             Pump(ss, cs, client, false, rewriteDown, done);
         }

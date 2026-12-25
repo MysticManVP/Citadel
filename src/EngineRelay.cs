@@ -137,6 +137,22 @@ namespace Citadel
         /// its place and rclone never notices.</summary>
         sealed class Link { public TcpClient Sock; public Stream S; public LineReader Replies; public IPAddress Ip; }
 
+        /// <summary>Servers allow only so many connections at once. When this one says so, a connection of ours that
+        /// is not doing anything makes room (it signs in again when needed), or the new one waits its turn.</summary>
+        async Task<Link> OpenPatiently(Action<TcpClient> opened, CancellationToken tok)
+        {
+            for (var sw = Stopwatch.StartNew(); ;)
+            {
+                try { return await OpenLink(opened, tok).ConfigureAwait(false); }
+                catch (EngineFault f) { if (f.Kind != Fault.Busy || sw.ElapsedMilliseconds > 15000) throw; }
+                _makeRoom.TrySetResult(true);
+                await Task.Delay(700, tok).ConfigureAwait(false);
+            }
+        }
+        static TaskCompletionSource<bool> NewRequest() { return new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously); }
+        TaskCompletionSource<bool> _makeRoom = NewRequest();
+        const int SpareAfterMs = 1000;
+
         async Task<Link> OpenLink(Action<TcpClient> opened, CancellationToken tok)
         {
             try
@@ -164,7 +180,7 @@ namespace Citadel
                 {
                     var down = await Downstream(client).ConfigureAwait(false);
                     Action<TcpClient> opened = t => { var old = server; server = t; if (old != null) old.Close(); if (end.IsCancellationRequested) t.Close(); };
-                    var link = await OpenLink(opened, end.Token).ConfigureAwait(false);
+                    var link = await OpenPatiently(opened, end.Token).ConfigureAwait(false);
                     setup.Change(Timeout.Infinite, Timeout.Infinite);
                     if (_explicit) await Send(down, "220 Ready", end.Token).ConfigureAwait(false); // the real greeting came before TLS
                     await Converse(down, link, opened, end.Token).ConfigureAwait(false);
@@ -191,8 +207,20 @@ namespace Citadel
             {
                 var next = commands.Next(tok);
                 // rclone keeps connections for later. Servers and routers drop silent ones, so say something now and then.
-                while (link != null && await Task.WhenAny(next, Task.Delay(KeepAliveMs, tok)).ConfigureAwait(false) != next)
-                    if (!await Alive(link, tok).ConfigureAwait(false)) { link.Sock.Close(); link = null; }
+                bool midway = login.Count == 0 || last == "REST" || last == "RNFR" || last == "EPSV" || last == "PASV"; // the server is waiting for the rest
+                if (link != null && !midway) await Task.WhenAny(next, Task.Delay(SpareAfterMs, tok)).ConfigureAwait(false);
+                while (link != null && !next.IsCompleted)
+                {
+                    var room = Volatile.Read(ref _makeRoom); var pause = Task.Delay(KeepAliveMs, tok);
+                    var first = midway ? await Task.WhenAny(next, pause).ConfigureAwait(false) : await Task.WhenAny(next, pause, room.Task).ConfigureAwait(false);
+                    if (first == next) break;
+                    if (first == pause) { if (!await Alive(link, tok).ConfigureAwait(false)) { link.Sock.Close(); link = null; } }
+                    else if (Interlocked.CompareExchange(ref _makeRoom, NewRequest(), room) == room)
+                    {
+                        try { await Send(link.S, "QUIT", tok).ConfigureAwait(false); await ReadReply(link.Replies, 3000, tok).ConfigureAwait(false); } catch (Exception) { tok.ThrowIfCancellationRequested(); }
+                        link.Sock.Close(); link = null;
+                    }
+                }
                 byte[] c = await next.ConfigureAwait(false);
                 if (c == null) return;
                 // Something to read before anything was asked: the server has hung up, or is about to.
@@ -231,7 +259,7 @@ namespace Citadel
         /// <summary>Same checks of the server's certificate as the first time, then the same sign-in.</summary>
         async Task<Link> SignInAgain(List<KeyValuePair<string, byte[]>> login, Action<TcpClient> opened, CancellationToken tok)
         {
-            var l = await OpenLink(opened, tok).ConfigureAwait(false);
+            var l = await OpenPatiently(opened, tok).ConfigureAwait(false);
             if (!_explicit) await ReadReply(l.Replies, Patience, tok).ConfigureAwait(false); // greeting
             foreach (var c in login)
             {

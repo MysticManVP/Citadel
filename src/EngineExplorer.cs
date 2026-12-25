@@ -64,6 +64,29 @@ namespace Citadel
         const uint PathW = 5, NoWait = 0x3000;
         public static void FolderChanged(string path) { SHChangeNotify(0x1000, PathW | NoWait, path, IntPtr.Zero); }
         public static void DriveAdded(string root) { SHChangeNotify(0x100, PathW | NoWait, root, IntPtr.Zero); }
-        public static void DriveRemoved(string root) { SHChangeNotify(0x80, PathW | NoWait, root, IntPtr.Zero); }
+        /// <summary>Takes a closed drive out of Explorer. Only works once the letter is really gone, and only if Explorer
+        /// is given time to look: otherwise it keeps showing the drive with a red cross until the next sign-in.</summary>
+        public static void DriveRemoved(string root)
+        {
+            for (int i = 0; i < 30 && EngineTools.LetterExists(root[0]); i++) Thread.Sleep(100);
+            if (EngineTools.LetterExists(root[0])) return;
+            var t = new Thread(() => SHChangeNotify(0x80, PathW | 0x1000, root, IntPtr.Zero)) { IsBackground = true };
+            t.Start(); t.Join(3000); // an Explorer that hangs must not hang Citadel
+        }
+
+        const string Labels = @"Software\Microsoft\Windows\CurrentVersion\Explorer\MountPoints2", Ours = "##Citadel#";
+        /// <summary>Explorer writes down the name of every network drive it has shown. Null: of all of ours.</summary>
+        public static void ForgetName(string name)
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Labels, true))
+                    if (k != null)
+                        foreach (string n in k.GetSubKeyNames())
+                            if (name == null ? n.StartsWith(Ours, StringComparison.OrdinalIgnoreCase) : n.Equals(Ours + name, StringComparison.OrdinalIgnoreCase))
+                                k.DeleteSubKeyTree(n, false);
+            }
+            catch (Exception) { }
+        }
     }
 }

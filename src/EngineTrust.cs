@@ -115,19 +115,14 @@ namespace Citadel
 
         public static async Task<Dictionary<string, string>> Scan(string host, int port, CancellationToken tok)
         {
-            string exe = Path.Combine(Environment.SystemDirectory, @"OpenSSH\ssh-keyscan.exe");
-            if (!File.Exists(exe)) throw new EngineFault(Fault.Config, "Windows' OpenSSH Client is not installed. Add it in Windows Settings > System > Optional features.");
             string h = host.Trim().Trim('[', ']');
             if (h.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch) || ch == ',' || ch == '/')) throw new EngineFault(Fault.Config, "That server address is not valid.");
-            var o = new StringBuilder();
-            // The address goes in on stdin, so it is not visible in the process list.
-            using (var c = new Child(exe, "-T 8 -t ed25519,ecdsa,rsa -p " + port + " -f -", null, null, Encoding.ASCII.GetBytes(new System.Globalization.IdnMapping().GetAsciiSafe(h) + "\n"), o))
-            {
-                await c.WaitExit(20000, tok).ConfigureAwait(false);
-                var k = Parse(o.ToString());
-                if (k.Count == 0) throw new EngineFault(Fault.Network, "The server did not present an identity key that Citadel can verify, so it did not log in.");
-                return k;
-            }
+            Dictionary<string, string> k;
+            try { k = await SshIdentity.Fetch(new System.Globalization.IdnMapping().GetAsciiSafe(h), port, tok).ConfigureAwait(false); }
+            catch (EngineFault) { throw; }
+            catch (Exception) { tok.ThrowIfCancellationRequested(); k = new Dictionary<string, string>(); }
+            if (k.Count == 0) throw new EngineFault(Fault.Network, "The server did not present an identity key that Citadel can verify, so it did not log in.");
+            return k;
         }
         static string GetAsciiSafe(this System.Globalization.IdnMapping m, string h)
         { try { return h.All(ch => ch < 128) ? h : m.GetAscii(h); } catch (ArgumentException) { return "invalid.invalid"; } }

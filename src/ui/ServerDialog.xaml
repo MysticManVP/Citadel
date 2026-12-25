@@ -1,0 +1,111 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="500" MinWidth="420" SizeToContent="Height" ResizeMode="NoResize" FontSize="14" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        ShowInTaskbar="False" TextOptions.TextFormattingMode="Display">
+  <DockPanel x:Name="Root">
+    <Border DockPanel.Dock="Bottom" Style="{DynamicResource Footer}">
+      <StackPanel>
+        <TextBlock x:Name="StatusText" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+        <ProgressBar x:Name="Progress" IsIndeterminate="True" Height="3" Margin="0,0,0,12" BorderThickness="0" Visibility="Collapsed"
+                     Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource HoverBrush}"/>
+        <DockPanel LastChildFill="False">
+          <Button x:Name="SaveAnywayButton" DockPanel.Dock="Left" Content="Save anyway" Visibility="Collapsed"/>
+          <Button x:Name="CancelButton" DockPanel.Dock="Right" Content="Cancel" MinWidth="92"/>
+          <Button x:Name="SaveButton" DockPanel.Dock="Right" Content="Save" MinWidth="92" Margin="0,0,8,0" Style="{DynamicResource Primary}" IsDefault="True"/>
+        </DockPanel>
+      </StackPanel>
+    </Border>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+      <StackPanel x:Name="Form" Margin="24,4,24,18">
+        <TextBlock x:Name="TitleText" Style="{DynamicResource Heading}"/>
+
+        <TextBlock Style="{DynamicResource Label}" Text="Type"/>
+        <ComboBox x:Name="TypeBox" AutomationProperties.Name="Type">
+          <ComboBoxItem Content="SFTP"/>
+          <ComboBoxItem Content="FTPS"/>
+          <ComboBoxItem Content="FTPS implicit"/>
+        </ComboBox>
+
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="90"/></Grid.ColumnDefinitions>
+          <StackPanel>
+            <TextBlock Style="{DynamicResource Label}" Text="Address"/>
+            <TextBox x:Name="HostBox" Tag="files.example.com" AutomationProperties.Name="Address"/>
+          </StackPanel>
+          <StackPanel Grid.Column="2">
+            <TextBlock Style="{DynamicResource Label}" Text="Port"/>
+            <TextBox x:Name="PortBox" AutomationProperties.Name="Port"/>
+          </StackPanel>
+        </Grid>
+
+        <TextBlock Style="{DynamicResource Label}" Text="Username"/>
+        <TextBox x:Name="UserBox" AutomationProperties.Name="Username"/>
+
+        <StackPanel x:Name="AuthPanel" Orientation="Horizontal" Margin="0,14,0,0">
+          <RadioButton x:Name="PasswordRadio" Content="Password" GroupName="Auth"/>
+          <RadioButton x:Name="KeyRadio" Content="Key file" GroupName="Auth"/>
+        </StackPanel>
+
+        <StackPanel x:Name="PasswordPanel">
+          <TextBlock Style="{DynamicResource Label}" Text="Password"/>
+          <Grid>
+            <PasswordBox x:Name="PasswordBox" AutomationProperties.Name="Password"/>
+            <TextBlock x:Name="PasswordSaved" Text="Saved. Type to replace." Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                       Foreground="{DynamicResource SubtleBrush}" Visibility="Collapsed"/>
+          </Grid>
+        </StackPanel>
+
+        <StackPanel x:Name="KeyPanel" Visibility="Collapsed">
+          <TextBlock Style="{DynamicResource Label}" Text="Key file"/>
+          <DockPanel>
+            <Button x:Name="BrowseButton" DockPanel.Dock="Right" Content="Browse…" Margin="8,0,0,0"/>
+            <TextBox x:Name="KeyFileBox" AutomationProperties.Name="Key file"/>
+          </DockPanel>
+          <TextBlock Style="{DynamicResource Label}" Text="Passphrase (if the key has one)"/>
+          <Grid>
+            <PasswordBox x:Name="PassphraseBox" AutomationProperties.Name="Passphrase"/>
+            <TextBlock x:Name="PassphraseSaved" Text="Saved. Type to replace." Margin="10,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                       Foreground="{DynamicResource SubtleBrush}" Visibility="Collapsed"/>
+          </Grid>
+        </StackPanel>
+
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="140"/></Grid.ColumnDefinitions>
+          <StackPanel>
+            <TextBlock Style="{DynamicResource Label}" Text="Name"/>
+            <TextBox x:Name="NameBox" AutomationProperties.Name="Name"/>
+          </StackPanel>
+          <StackPanel Grid.Column="2">
+            <TextBlock Style="{DynamicResource Label}" Text="Drive letter"/>
+            <ComboBox x:Name="LetterBox" AutomationProperties.Name="Drive letter"/>
+          </StackPanel>
+        </Grid>
+
+        <Expander x:Name="More" Header="More options" Margin="0,18,0,0">
+          <StackPanel>
+            <TextBlock Style="{DynamicResource Label}" Text="Folder on the server" Margin="0,0,0,4"/>
+            <TextBox x:Name="PathBox" Tag="Your home folder" AutomationProperties.Name="Folder on the server"/>
+            <CheckBox x:Name="StartCheck" Content="Connect when Citadel starts" Margin="0,14,0,0"/>
+            <CheckBox x:Name="ReadOnlyCheck" Content="Read-only (nothing on the server can be changed)" Margin="0,10,0,0"/>
+            <StackPanel x:Name="CertPanel" Margin="0,10,0,0">
+              <CheckBox x:Name="CertCheck" Content="Allow a certificate Windows does not trust"/>
+              <TextBlock Style="{DynamicResource Hint}" Margin="26,4,0,0" Text="You will be shown its fingerprint, and only that certificate is accepted. Check it: otherwise someone on the network could pose as the server."/>
+            </StackPanel>
+            <Grid Margin="0,4,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <StackPanel>
+                <TextBlock Style="{DynamicResource Label}" Text="Download limit (MB/s)"/>
+                <TextBox x:Name="DownBox" Tag="No limit" AutomationProperties.Name="Download limit in megabytes per second"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2">
+                <TextBlock Style="{DynamicResource Label}" Text="Upload limit (MB/s)"/>
+                <TextBox x:Name="UpBox" Tag="No limit" AutomationProperties.Name="Upload limit in megabytes per second"/>
+              </StackPanel>
+            </Grid>
+          </StackPanel>
+        </Expander>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

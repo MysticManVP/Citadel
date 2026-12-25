@@ -1,0 +1,8 @@
+# build outputs and local test files; none of these are published
+/dist/
+/assets/bin/
+/test/tmp/
+/test/*-scratch/
+/test/screenshots/
+/test/results*.txt
+/DESIGN.md

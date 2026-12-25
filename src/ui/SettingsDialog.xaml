@@ -1,0 +1,44 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Settings" Width="460" SizeToContent="Height" ResizeMode="NoResize" FontSize="14"
+        UseLayoutRounding="True" SnapsToDevicePixels="True" ShowInTaskbar="False" TextOptions.TextFormattingMode="Display">
+  <DockPanel x:Name="Root">
+    <Border DockPanel.Dock="Bottom" Style="{DynamicResource Footer}">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button x:Name="SaveButton" Content="Save" MinWidth="92" Style="{DynamicResource Primary}" IsDefault="True" Margin="0,0,8,0"/>
+        <Button x:Name="CancelButton" Content="Cancel" MinWidth="92" IsCancel="True"/>
+      </StackPanel>
+    </Border>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+      <StackPanel Margin="24,4,24,18">
+        <TextBlock Style="{DynamicResource Heading}" Text="Settings" Margin="0,0,0,14"/>
+        <CheckBox x:Name="StartCheck" Content="Start with Windows"/>
+        <CheckBox x:Name="TrayCheck" Content="Keep running near the clock when I minimize or close the window" Margin="0,10,0,0"/>
+
+        <TextBlock Style="{DynamicResource Label}" Text="Check open folders for changes every (seconds)"/>
+        <TextBox x:Name="RefreshBox" Width="120" HorizontalAlignment="Left" AutomationProperties.Name="Live refresh interval in seconds"/>
+        <TextBlock x:Name="ErrorText" Foreground="{DynamicResource ErrorBrush}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed"/>
+
+        <StackPanel x:Name="UpdatesPanel" Margin="0,18,0,0">
+          <CheckBox x:Name="UpdateCheck" Content="Check for updates automatically"/>
+          <TextBlock Style="{DynamicResource Hint}" Margin="52,4,0,0" Text="Checking sends no personal information."/>
+          <Button x:Name="CheckNowButton" Content="Check now" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+          <TextBlock x:Name="UpdateStatus" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+        </StackPanel>
+
+        <Border BorderBrush="{DynamicResource BorderLineBrush}" BorderThickness="0,1,0,0" Margin="0,18,0,0" Padding="0,14,0,0">
+          <StackPanel>
+            <TextBlock Text="About" FontWeight="SemiBold"/>
+            <TextBlock x:Name="VersionText" Margin="0,4,0,0"/>
+            <TextBlock Style="{DynamicResource Hint}" Text="Citadel is free software under the MIT licence."/>
+            <TextBlock Style="{DynamicResource Hint}" Text="File transfer uses rclone, Copyright (C) Nick Craig-Wood, MIT licence."/>
+            <Button x:Name="RcloneLink" Style="{DynamicResource LinkButton}" Content="https://rclone.org" FontSize="12"/>
+            <TextBlock Style="{DynamicResource Hint}" Text="WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos"/>
+            <Button x:Name="WinFspLink" Style="{DynamicResource LinkButton}" Content="https://github.com/winfsp/winfsp" FontSize="12"/>
+            <Button x:Name="LicencesButton" Content="Show licences" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

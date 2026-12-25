@@ -1,0 +1,64 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Citadel" Width="720" Height="560" MinWidth="520" MinHeight="380"
+        WindowStartupLocation="CenterScreen" FontSize="14" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        TextOptions.TextFormattingMode="Display">
+  <Grid x:Name="Root">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
+
+    <DockPanel Margin="24,4,24,14" LastChildFill="True">
+      <Button x:Name="SettingsButton" DockPanel.Dock="Right" Style="{DynamicResource IconButton}" Content="&#xE713;" Margin="8,0,0,0"
+              ToolTip="Settings" AutomationProperties.Name="Settings"/>
+      <Button x:Name="AddButton" DockPanel.Dock="Right" Style="{DynamicResource Primary}" Content="_Add server"/>
+      <TextBlock Text="Citadel" FontFamily="{DynamicResource TitleFont}" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </DockPanel>
+
+    <Border x:Name="UpdatePanel" Grid.Row="1" Margin="24,0,24,10" Padding="16,12" CornerRadius="14" Visibility="Collapsed"
+            Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource EdgeBrush}" BorderThickness="1">
+      <StackPanel>
+        <TextBlock x:Name="UpdateTitle" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        <TextBlock x:Name="UpdateText" TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0" MaxHeight="72" TextTrimming="CharacterEllipsis"
+                   Foreground="{DynamicResource SubtleBrush}"/>
+        <ProgressBar x:Name="UpdateProgress" Height="4" Maximum="1" Margin="0,10,0,0" BorderThickness="0" Visibility="Collapsed"
+                     Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource HoverBrush}" AutomationProperties.Name="Download progress"/>
+        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+          <Button x:Name="UpdateButton" Style="{DynamicResource Primary}" Content="Update" MinWidth="90" Margin="0,0,8,0"/>
+          <Button x:Name="LaterButton" Content="Later" MinWidth="90"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <Border x:Name="Banner" Grid.Row="2" Margin="24,0,24,10" Padding="16,10" CornerRadius="14" Visibility="Collapsed"
+            Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource WarnBrush}" BorderThickness="1">
+      <TextBlock x:Name="BannerText" TextWrapping="Wrap"/>
+    </Border>
+
+    <ScrollViewer x:Name="ListScroll" Grid.Row="3" VerticalScrollBarVisibility="Auto" Focusable="False">
+      <StackPanel x:Name="List" Margin="24,0,24,16"/>
+    </ScrollViewer>
+
+    <StackPanel x:Name="EmptyPanel" Grid.Row="3" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="380" Margin="24,0,24,50" Visibility="Collapsed">
+      <TextBlock Text="&#xE8CE;" FontFamily="{DynamicResource IconFont}" FontSize="44" HorizontalAlignment="Center" Foreground="{DynamicResource SubtleBrush}"/>
+      <TextBlock Text="No servers yet" Style="{DynamicResource Heading}" HorizontalAlignment="Center" Margin="0,16,0,6"/>
+      <TextBlock Text="Add an SFTP or FTPS server and it shows up in File Explorer like any other drive."
+                 TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleBrush}"/>
+      <Button x:Name="EmptyAddButton" Style="{DynamicResource Primary}" Content="Add server" HorizontalAlignment="Center" Margin="0,20,0,0"/>
+    </StackPanel>
+
+    <StackPanel x:Name="DriverPanel" Grid.Row="3" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="400" Margin="24,0,24,50" Visibility="Collapsed">
+      <TextBlock Text="One step left" Style="{DynamicResource Heading}" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+      <TextBlock TextAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource SubtleBrush}"
+                 Text="To show servers as drives, Citadel needs WinFsp, a small free Windows component that is included. Windows will ask for your permission to install it."/>
+      <Button x:Name="DriverButton" Style="{DynamicResource Primary}" Content="Finish setup" HorizontalAlignment="Center" Margin="0,20,0,0"/>
+      <TextBlock x:Name="DriverText" TextAlignment="Center" TextWrapping="Wrap" Margin="0,12,0,0"/>
+      <TextBlock TextAlignment="Center" TextWrapping="Wrap" FontSize="12" Margin="0,18,0,0" Foreground="{DynamicResource SubtleBrush}"
+                 Text="WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos"/>
+      <Button x:Name="DriverLink" Style="{DynamicResource LinkButton}" Content="https://github.com/winfsp/winfsp" FontSize="12" HorizontalAlignment="Center"/>
+    </StackPanel>
+  </Grid>
+</Window>

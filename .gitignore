@@ -1,6 +1,7 @@
 # build outputs and local test files; none of these are published
 /dist/
 /assets/bin/
+/engine/bin/
 /test/tmp/
 /test/*-scratch/
 /test/screenshots/

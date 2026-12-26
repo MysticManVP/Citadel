@@ -7,6 +7,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Citadel;
@@ -63,7 +64,7 @@ namespace CitadelLab
             Environment.SetEnvironmentVariable("CITADEL_DATA", Path.Combine(work, "data"));
             if (!Paths.DataRoot.StartsWith(work, StringComparison.OrdinalIgnoreCase)) throw new Exception("data root is not inside test\\tmp");
             Directory.CreateDirectory(Path.GetDirectoryName(Paths.EngineExe));
-            File.Copy(Tools.Rclone, Paths.EngineExe, true);
+            File.Copy(Environment.GetEnvironmentVariable("LAB_ENGINE"), Paths.EngineExe, true);
 
             try { RunAll(); }
             finally
@@ -369,7 +370,7 @@ namespace CitadelLab
             Idle();
             Limits();
             Security();
-            Resilience(); ServerLimits();
+            Resilience(); ServerLimits(); OtherPrograms();
             SecurityAndPrivacy();
             StreamingTests();
             DisposeTest();
@@ -871,6 +872,9 @@ namespace CitadelLab
                             int times = delay == 0 && !quick ? 3 : 1;
                             var rawUps = new List<double>(); var rawDowns = new List<double>(); var ups = new List<double>(); var downs = new List<double>(); double copyReturned = 0;
                             Func<List<double>, double> middle = l => l.OrderBy(v => v).ElementAt(l.Count / 2);
+                            int again = 0; var states = new HashSet<string>(); var curve = new List<string>(); var up = new Stopwatch();
+                            Action<string, DriveStatus> note = (id, st) => { lock (states) { again = Math.Max(again, st.FailedUploads); states.Add(st.State.ToString()); if (up.IsRunning) curve.Add(up.Elapsed.TotalSeconds.ToString("0.0") + "s:" + (st.UploadBytesPerSec / MB).ToString("0")); } };
+                            mgr.StatusChanged += note; int logins = m.S.Proxy.Stats.PasswordCommands;
                             for (int k = 0; k < times; k++)
                             {
                                 var sw = Stopwatch.StartNew();
@@ -884,11 +888,11 @@ namespace CitadelLab
 
                                 // Upload time runs until the server holds the whole file, write-back delay included.
                                 string drv = "drv" + k + ".bin", ddown = "drv-down" + k + ".bin";
-                                sw.Restart();
+                                sw.Restart(); up.Restart();
                                 File.Copy(local, m.D(drv));
                                 copyReturned = sw.Elapsed.TotalSeconds;
                                 Until(() => File.Exists(m.H(drv)) && new FileInfo(m.H(drv)).Length == size && mgr.GetStatus(m.C.Id).PendingUploads == 0, 400, "upload complete");
-                                ups.Add(size / sw.Elapsed.TotalSeconds);
+                                ups.Add(size / sw.Elapsed.TotalSeconds); up.Stop();
                                 Check(Hash(m.H(drv)) == hash, "server content differs");
 
                                 string dh = WriteRandom(m.H(ddown), size);
@@ -907,6 +911,9 @@ namespace CitadelLab
                             // Citadel waits half a second before each upload on purpose, whatever its size (1000 MB: 97% of raw).
                             double steadyUp = size / (size / drvUp - 0.5);
                             text += string.Format("; without the half second before each upload {0} ({1:0}%)", MBs(steadyUp), 100 * steadyUp / rawUp);
+                            mgr.StatusChanged -= note;
+                            // If it is slow, this says whether something went wrong on the way or it was slow throughout.
+                            lock (states) text += "; failed first " + again + ", states " + string.Join("+", states) + ", logins " + (m.S.Proxy.Stats.PasswordCommands - logins) + ", upload MB/s over time " + string.Join(" ", curve);
                             if (!quick) Check(steadyUp >= 0.6 * rawUp && drvDown >= 0.6 * rawDown, "below 60% of baseline. " + text);
                             return text;
                         }
@@ -1196,6 +1203,92 @@ namespace CitadelLab
             });
             t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(20000);
             return r;
+        }
+
+        /// <summary>Other programs fetch files in more ways than Explorer does. However they do it, the speed is
+        /// shown and nothing stays on this PC's disk.</summary>
+        static void CitadelMountPause(int ms) { Citadel.Mount.PauseBeforeWipe = ms; }
+        static void OtherPrograms()
+        {
+            foreach (var kind in new[] { "sftp", "ftps-explicit" })
+                Test("programs.speed_shown_right_after_a_small_read." + kind, 200, () =>
+                {
+                    using (var m = new Mount(kind, c => c.DownloadLimit = 20 * MB))
+                    {
+                        WriteRandom(m.H("big.bin"), 100 * MB); File.WriteAllText(m.H("small.txt"), "small");
+                        Until(() => File.Exists(m.D("big.bin")) && File.Exists(m.D("small.txt")), 30, "the files show up");
+                        CitadelMountPause(900);
+                        try
+                        {
+                            File.ReadAllText(m.D("small.txt")); Thread.Sleep(1300); // the history is about to be wiped
+                            string to = Path.Combine(work, "right-after.bin"); var copy = Task.Run(() => File.Copy(m.D("big.bin"), to, true));
+                            int looks = 0, zero = 0; Thread.Sleep(2500);
+                            while (!copy.Wait(200)) { looks++; if (mgr.GetStatus(m.C.Id).DownloadBytesPerSec < MB) zero++; }
+                            File.Delete(to);
+                            Check(looks > 3 && zero <= looks / 3, "speed shown as 0 in " + zero + " of " + looks + " looks during a copy");
+                            return "shown in " + (looks - zero) + " of " + looks + " looks";
+                        }
+                        finally { CitadelMountPause(0); }
+                    }
+                });
+            foreach (var kind in new[] { "sftp", "ftps-explicit" })
+                foreach (var how in new[] { "copy", "move", "opened_for_writing" })
+                    foreach (int delay in new[] { 0, 20 })
+                        Test("programs." + how + (delay > 0 ? ".far." : ".near.") + kind, 200, () =>
+                        {
+                            var server = Srv(kind); server.Proxy.DelayMs = delay;
+                            using (var m = new Mount(kind, c => c.DownloadLimit = 40 * MB))
+                            {
+                                long size = 300 * MB; string hash = WriteRandom(m.H("f.bin"), size), to = Path.Combine(work, "prog.bin"), id = m.C.Id;
+                                Until(() => File.Exists(m.D("f.bin")), 30, "the file shows up");
+                                File.Delete(to);
+                                double peak = 0; long held = 0; int looks = 0, zero = 0; bool stop = false; string trouble = null;
+                                var watch = new Thread(() =>
+                                {
+                                    while (!stop)
+                                    {
+                                        double v = mgr.GetStatus(id).DownloadBytesPerSec; looks++; if (v == 0) zero++; peak = Math.Max(peak, v);
+                                        try { held = Math.Max(held, HeldOnDisk(Paths.CacheDir(id))); } catch (Exception e) { trouble = e.GetType().Name + ": " + e.Message; }
+                                        Thread.Sleep(250);
+                                    }
+                                }) { IsBackground = true };
+                                watch.Start();
+                                var sw = Stopwatch.StartNew();
+                                if (how == "copy") File.Copy(m.D("f.bin"), to);
+                                else if (how == "move") Check(MoveFileEx(m.D("f.bin"), to, 2), "move failed: " + Marshal.GetLastWin32Error());
+                                else using (var f = new FileStream(m.D("f.bin"), FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite)) using (var o = File.Create(to)) f.CopyTo(o, 1 << 20);
+                                double took = sw.Elapsed.TotalSeconds; stop = true; watch.Join(); Check(trouble == null, "could not look at the disk: " + trouble);
+                                Check(Hash(to) == hash, "arrived damaged"); File.Delete(to);
+                                string saw = took.ToString("0.0") + " s, shown peak " + (peak / MB).ToString("0.0") + " MB/s, 0 in " + zero + " of " + looks + " looks, held on disk " + held / MB + " MB";
+                                Check(peak > 5 * MB && zero < looks / 2, "speed not shown: " + saw);
+                                // The ordinary rclone stores all of a file opened with the right to change it. Windows opens it like that to move it.
+                                Check(held < MB, "stored on this PC: " + saw);
+                                return saw;
+                            }
+                        });
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool MoveFileEx(string a, string b, int flags);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint GetCompressedFileSizeW(string n, out uint high);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string p, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr t);
+        [DllImport("kernel32.dll")] static extern bool FlushFileBuffers(Microsoft.Win32.SafeHandles.SafeFileHandle h);
+        /// <summary>Space really used, which for a half-filled file is less than its size. Files may vanish while we look.</summary>
+        static long HeldOnDisk(string dir)
+        {
+            long sum = 0; dir = dir.StartsWith(@"\\?\") ? dir : @"\\?\" + Path.GetFullPath(dir);
+            var todo = new Stack<string>(); todo.Push(dir);
+            while (todo.Count > 0)
+            {
+                string d = todo.Pop(); string[] files, dirs;
+                try { files = Directory.GetFiles(d); dirs = Directory.GetDirectories(d); } catch (DirectoryNotFoundException) { continue; }
+                foreach (string x in dirs) todo.Push(x);
+                foreach (string f in files)
+                {
+                    // Windows only counts what it has written out, so make it do that first.
+                    using (var o = CreateFileW(f, 0x40000000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) if (!o.IsInvalid) FlushFileBuffers(o);
+                    uint h, l = GetCompressedFileSizeW(f, out h); if (l != 0xFFFFFFFF) sum += ((long)h << 32) + l;
+                }
+            }
+            return sum;
         }
 
         static void ServerLimits()

@@ -651,6 +651,7 @@ namespace Citadel
         }
         static bool IsTrue(Dictionary<string, object> d, string k) { object o; return d.TryGetValue(k, out o) && o is bool && (bool)o; }
 
+        internal static int PauseBeforeWipe = 0; // tests only: makes a transfer that starts right before the wipe easy to hit
         async Task<DriveStatus> Measure(Dictionary<string, object> stats, Dictionary<string, object> vfs, double secs, bool first, CancellationToken tok)
         {
             var s = new DriveStatus { State = DriveState.Connected, DriveLetter = _letter + ":" };
@@ -683,7 +684,10 @@ namespace Citadel
                 // As soon as nothing is moving, wipe rclone's list of finished transfers (at most 100 names)
                 // and its last error. Doing it earlier would also wipe the live ones. Nor while an upload waits: one that
                 // finished between reading the list and wiping it would go unnoticed, and RenameGuard must see them all.
-                if (!busy && s.PendingUploads == 0 && await _rc.Call("core/stats-reset", null, 4000, tok).ConfigureAwait(false) != null) { _lastBytes = 0; _counted.Clear(); }
+                // By name: without one, rclone throws its counters away, and a transfer that has just begun goes on counting
+                // in the discarded ones. Its speed then showed as 0 until it was over.
+                if (!busy && s.PendingUploads == 0 && PauseBeforeWipe > 0) await Task.Delay(PauseBeforeWipe, tok).ConfigureAwait(false);
+                if (!busy && s.PendingUploads == 0 && await _rc.Call("core/stats-reset", new Dictionary<string, object> { { "group", "global_stats" } }, 4000, tok).ConfigureAwait(false) != null) { _lastBytes = 0; _counted.Clear(); }
             }
             _upSeen = seen;
             up = Math.Min(up, delta);

@@ -36,4 +36,5 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-The rclone binary is itself built from further open source Go libraries, listed in its repository.
+The included rclone is version 1.69.1 changed by `engine/citadel.patch`, not the official build; please do not report
+problems with it to the rclone project. It is itself built from further open source Go libraries, listed in its repository.

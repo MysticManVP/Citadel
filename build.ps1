@@ -4,7 +4,7 @@ Builds dist\Citadel.exe. Windows PowerShell 5.1 or later. Downloads nothing.
   .\build.ps1 -Rclone C:\tools\rclone.exe -WinFspMsi C:\tools\winfsp.msi
 #>
 param(
-    [string]$Rclone = 'C:\Windows\System32\rclone.exe',
+    [string]$Rclone = '',
     [string]$WinFspMsi = '',
     [string]$Version = '1.0.0',
     # Both or neither. The URL is the folder holding Citadel.update and Citadel.exe.
@@ -88,7 +88,10 @@ function Assert-WinFspSignature([string]$path) {
 $csc = Find-Csc
 Write-Host "Compiler: $csc"
 
-if (-not (Test-Path -LiteralPath $Rclone)) { throw "rclone.exe not found: $Rclone (pass -Rclone)." }
+if (-not $Rclone) { $Rclone = Join-Path $root 'engine\bin\rclone.exe' }
+if (-not (Test-Path -LiteralPath $Rclone)) { throw "rclone.exe not found: $Rclone (run engine\build-engine.ps1 first)." }
+# The ordinary rclone would work too, but store files on this PC while they are being moved off the drive.
+if ((& $Rclone version | Select-Object -First 1) -ne 'rclone v1.69.1-citadel') { throw "$Rclone was not built by engine\build-engine.ps1." }
 if (-not $WinFspMsi) { $WinFspMsi = Find-WinFspMsi }
 if (-not (Test-Path -LiteralPath $WinFspMsi)) { throw "WinFsp MSI not found: $WinFspMsi" }
 

@@ -1,0 +1,368 @@
+diff --git a/vfs/citadel_stream_test.go b/vfs/citadel_stream_test.go
+new file mode 100644
+index 0000000..ae3bc7f
+--- /dev/null
++++ b/vfs/citadel_stream_test.go
+@@ -0,0 +1,191 @@
++package vfs
++
++import (
++	"context"
++	"io"
++	"os"
++	"strings"
++	"sync"
++	"testing"
++	"time"
++
++	"github.com/rclone/rclone/fs"
++	"github.com/rclone/rclone/fstest"
++	"github.com/rclone/rclone/vfs/vfscommon"
++	"github.com/stretchr/testify/assert"
++	"github.com/stretchr/testify/require"
++)
++
++const streamText = "0123456789abcdef"
++
++func streamVFS(t *testing.T) (*fstest.Run, *VFS) {
++	opt := vfscommon.Opt
++	opt.CacheMode = vfscommon.CacheModeWrites
++	opt.WriteBack = fs.Duration(50 * time.Millisecond)
++	opt.CacheMaxAge = fs.Duration(100 * time.Millisecond)
++	opt.CachePollInterval = fs.Duration(50 * time.Millisecond)
++	r, vfs := newTestVFSOpt(t, &opt)
++	r.CheckRemoteItems(t, r.WriteObject(context.Background(), "f", streamText, t1))
++	return r, vfs
++}
++func streamOpen(t *testing.T, vfs *VFS, name string, flags int) Handle {
++	h, err := vfs.OpenFile(name, flags, 0777)
++	require.NoError(t, err)
++	return h
++}
++func streamRead(t *testing.T, h Handle, off int64, n int) string {
++	b := make([]byte, n)
++	n, err := h.ReadAt(b, off)
++	if err != io.EOF {
++		require.NoError(t, err)
++	}
++	return string(b[:n])
++}
++func remoteText(t *testing.T, r *fstest.Run, name string) string {
++	o, err := r.Fremote.NewObject(context.Background(), name)
++	if err != nil {
++		return "?"
++	}
++	in, err := o.Open(context.Background())
++	require.NoError(t, err)
++	defer func() { _ = in.Close() }()
++	b, err := io.ReadAll(in)
++	require.NoError(t, err)
++	return string(b)
++}
++func eventually(t *testing.T, r *fstest.Run, name, want string) {
++	assert.Eventually(t, func() bool { return remoteText(t, r, name) == want }, 5*time.Second, 20*time.Millisecond, "want %q have %q", want, remoteText(t, r, name))
++}
++
++func TestStreamReadingStoresNothing(t *testing.T) {
++	r, vfs := streamVFS(t)
++	h := streamOpen(t, vfs, "f", os.O_RDWR)
++	assert.Equal(t, streamText, streamRead(t, h, 0, 100))
++	assert.Equal(t, "abc", streamRead(t, h, 10, 3))
++	assert.Equal(t, "", streamRead(t, h, 16, 3))
++	assert.False(t, vfs.cache.Exists("f"))
++	require.NoError(t, h.Flush())
++	require.NoError(t, h.Release())
++	_, err := h.ReadAt(make([]byte, 1), 0)
++	assert.Equal(t, ECLOSED, err)
++	assert.Equal(t, streamText, remoteText(t, r, "f"))
++}
++
++func TestStreamThenWrite(t *testing.T) {
++	r, vfs := streamVFS(t)
++	h := streamOpen(t, vfs, "f", os.O_RDWR)
++	assert.Equal(t, "0123", streamRead(t, h, 0, 4))
++	time.Sleep(400 * time.Millisecond) // the cache has forgotten the item by now
++	_, err := h.WriteAt([]byte("XY"), 4)
++	require.NoError(t, err)
++	assert.Equal(t, "0123XY6789abcdef", streamRead(t, h, 0, 100))
++	require.NoError(t, h.Close())
++	eventually(t, r, "f", "0123XY6789abcdef")
++}
++
++func TestStreamSeesOtherHandlesWrites(t *testing.T) {
++	r, vfs := streamVFS(t)
++	a := streamOpen(t, vfs, "f", os.O_RDWR)
++	assert.Equal(t, "0123", streamRead(t, a, 0, 4))
++	time.Sleep(400 * time.Millisecond)
++	b := streamOpen(t, vfs, "f", os.O_RDWR)
++	_, err := b.WriteAt([]byte("ZZZZ and longer than before"), 2)
++	require.NoError(t, err)
++	assert.Equal(t, "01ZZZZ and longer than before", streamRead(t, a, 0, 100))
++	_, err = a.WriteAt([]byte("aa"), 0)
++	require.NoError(t, err)
++	assert.Equal(t, "aaZZ", streamRead(t, b, 0, 4))
++	require.NoError(t, b.Close())
++	require.NoError(t, a.Close())
++	eventually(t, r, "f", "aaZZZZ and longer than before")
++}
++
++func TestStreamSeesFinishedChange(t *testing.T) {
++	r, vfs := streamVFS(t)
++	a := streamOpen(t, vfs, "f", os.O_RDWR)
++	assert.Equal(t, "0123", streamRead(t, a, 0, 4))
++	b := streamOpen(t, vfs, "f", os.O_RDWR|os.O_TRUNC)
++	_, err := b.WriteAt([]byte("quite new"), 0)
++	require.NoError(t, err)
++	require.NoError(t, b.Close())
++	assert.Equal(t, "quite new", streamRead(t, a, 0, 100))
++	require.NoError(t, a.Close())
++	eventually(t, r, "f", "quite new")
++	time.Sleep(400 * time.Millisecond)
++	c := streamOpen(t, vfs, "f", os.O_RDWR)
++	assert.Equal(t, "quite new", streamRead(t, c, 0, 100))
++	assert.False(t, vfs.cache.Exists("f"))
++	require.NoError(t, c.Close())
++}
++
++// Not a streaming bug: rclone 1.69.1 downloaded the cut off part again
++func TestStreamShortenBeforeReading(t *testing.T) {
++	for _, grow := range []bool{false, true} {
++		r, vfs := streamVFS(t)
++		h := streamOpen(t, vfs, "f", os.O_RDWR)
++		require.NoError(t, h.Truncate(6))
++		want := "012345"
++		if grow {
++			require.NoError(t, h.Truncate(8))
++			want += "\x00\x00"
++		}
++		assert.Equal(t, want, streamRead(t, h, 0, 100))
++		require.NoError(t, h.Close())
++		eventually(t, r, "f", want)
++	}
++}
++
++func TestStreamTruncateAppendAndRename(t *testing.T) {
++	r, vfs := streamVFS(t)
++	h := streamOpen(t, vfs, "f", os.O_RDWR)
++	assert.Equal(t, "0123", streamRead(t, h, 0, 4))
++	require.NoError(t, vfs.Rename("f", "g"))
++	assert.Equal(t, "4567", streamRead(t, h, 4, 4))
++	require.NoError(t, h.Truncate(6))
++	assert.Equal(t, "012345", streamRead(t, h, 0, 100))
++	require.NoError(t, h.Close())
++	eventually(t, r, "g", "012345")
++	h = streamOpen(t, vfs, "g", os.O_RDWR|os.O_APPEND)
++	assert.Equal(t, "0123", streamRead(t, h, 0, 4))
++	_, err := h.WriteAt([]byte("+"), 0)
++	require.NoError(t, err)
++	require.NoError(t, h.Close())
++	eventually(t, r, "g", "012345+")
++}
++
++// Many reads at once while the first write arrives
++func TestStreamConcurrent(t *testing.T) {
++	r, vfs := streamVFS(t)
++	text := strings.Repeat(streamText, 1<<14)
++	r.CheckRemoteItems(t, r.WriteObject(context.Background(), "big", text, t1), r.WriteObject(context.Background(), "f", streamText, t1))
++	vfs.FlushDirCache()
++	for round := 0; round < 40; round++ {
++		h := streamOpen(t, vfs, "big", os.O_RDWR)
++		var wg sync.WaitGroup
++		for i := 0; i < 8; i++ {
++			wg.Add(1)
++			go func(i int) {
++				defer wg.Done()
++				for k := 0; k < 20; k++ {
++					off := (i*7919 + k*4099) % (len(text) - 5000)
++					b := make([]byte, 4096)
++					n, err := h.ReadAt(b, int64(off))
++					if !assert.NoError(t, err) || !assert.Equal(t, 4096, n) {
++						return
++					}
++					if !assert.True(t, string(b) == text[off:off+4096], "wrong data") {
++						return
++					}
++				}
++			}(i)
++		}
++		if round%2 == 0 {
++			_, err := h.WriteAt([]byte(streamText), 32) // the same bytes, so readers can check
++			assert.NoError(t, err)
++		}
++		wg.Wait()
++		require.NoError(t, h.Close())
++	}
++	vfs.WaitForWriters(waitForWritersDelay)
++	eventually(t, r, "big", text)
++}
+diff --git a/vfs/read_write.go b/vfs/read_write.go
+index 56b9c46..bbfcbed 100644
+--- a/vfs/read_write.go
++++ b/vfs/read_write.go
+@@ -9,6 +9,7 @@ import (
+ 	"github.com/rclone/rclone/fs"
+ 	"github.com/rclone/rclone/fs/log"
+ 	"github.com/rclone/rclone/vfs/vfscache"
++	"github.com/rclone/rclone/vfs/vfscommon"
+ )
+ 
+ // RWFileHandle is a handle that can be open for read and write.
+@@ -28,6 +29,11 @@ type RWFileHandle struct {
+ 	closed      bool  // set if handle has been closed
+ 	opened      bool
+ 	writeCalled bool // if any Write() methods have been called
++
++	// Citadel: until something is written the file is streamed, not stored
++	stream        *ReadFileHandle // reads straight from the remote, nil if not streaming
++	streamObject  fs.Object       // what stream reads
++	streamReaders sync.WaitGroup  // reads in progress with mu released
+ }
+ 
+ // Lock performs Unix locking, not supported
+@@ -66,7 +72,7 @@ func newRWFileHandle(d *Dir, f *File, flags int) (fh *RWFileHandle, err error) {
+ 			return nil, fmt.Errorf("cache open with O_TRUNC: failed to truncate: %w", err)
+ 		}
+ 		// we definitely need to write back the item even if we don't write to it
+-		item.Dirty()
++		fh.item.Dirty()
+ 	}
+ 
+ 	if !fh.readOnly() {
+@@ -86,6 +92,63 @@ func (fh *RWFileHandle) writeOnly() bool {
+ 	return (fh.flags & accessModeMask) == os.O_WRONLY
+ }
+ 
++// _refreshItem looks the cache item up again if it isn't open yet.
++//
++// The cache forgets items nobody has open after a while, and the file
++// may have been renamed, so the item found when the handle was made
++// could be a different one from what other handles use by now.
++//
++// call with the lock held
++func (fh *RWFileHandle) _refreshItem() {
++	if !fh.opened {
++		fh.item = fh.d.vfs.cache.Item(fh.file.CachePath())
++	}
++}
++
++// _openStream returns a handle to read the remote file directly with,
++// or nil if the reads have to go through the cache.
++//
++// Programs often open a file for reading and writing and then only read
++// it - Windows itself does so to move a file to another disk. That is no
++// reason to store all of it on the local disk.
++//
++// call with the lock held
++func (fh *RWFileHandle) _openStream() *ReadFileHandle {
++	if fh.opened || fh.d.vfs.Opt.CacheMode >= vfscommon.CacheModeFull {
++		return nil
++	}
++	o := fh.file.getObject()
++	// If the cached file is open or not uploaded yet then only the cache is up to date
++	if o == nil || o.Size() < 0 || fh.d.vfs.cache.InUse(fh.file.CachePath()) {
++		return nil
++	}
++	if fh.stream != nil && fh.streamObject != o {
++		fh._closeStream() // changed by somebody else
++	}
++	if fh.stream == nil {
++		stream, err := newReadFileHandle(fh.file)
++		if err != nil {
++			return nil
++		}
++		fh.stream, fh.streamObject = stream, o
++	}
++	return fh.stream
++}
++
++// _closeStream stops reading from the remote directly, if we were
++//
++// call with the lock held
++func (fh *RWFileHandle) _closeStream() {
++	if fh.stream == nil {
++		return
++	}
++	fh.streamReaders.Wait() // these don't need the lock to finish
++	if err := fh.stream.Close(); err != nil {
++		fs.Debugf(fh.logPrefix(), "closing the direct read failed: %v", err)
++	}
++	fh.stream, fh.streamObject = nil, nil
++}
++
+ // openPending opens the file if there is a pending open
+ //
+ // call with the lock held
+@@ -95,9 +158,12 @@ func (fh *RWFileHandle) openPending() (err error) {
+ 	}
+ 	defer log.Trace(fh.logPrefix(), "")("err=%v", &err)
+ 
++	fh._closeStream()
++
+ 	fh.file.muRW.Lock()
+ 	defer fh.file.muRW.Unlock()
+ 
++	fh._refreshItem()
+ 	o := fh.file.getObject()
+ 	err = fh.item.Open(o)
+ 	if err != nil {
+@@ -155,6 +221,7 @@ func (fh *RWFileHandle) updateSize() {
+ // to give the user a chance to recover it.
+ func (fh *RWFileHandle) close() (err error) {
+ 	defer log.Trace(fh.logPrefix(), "")("err=%v", &err)
++	fh._closeStream()
+ 	fh.file.muRW.Lock()
+ 	defer fh.file.muRW.Unlock()
+ 
+@@ -262,9 +329,21 @@ func (fh *RWFileHandle) _readAt(b []byte, off int64, release bool) (n int, err e
+ 	if fh.writeOnly() {
+ 		return n, EBADF
+ 	}
++	fh._refreshItem()
+ 	if off >= fh._size() {
+ 		return n, io.EOF
+ 	}
++	if stream := fh._openStream(); stream != nil {
++		if !release {
++			return stream.ReadAt(b, off)
++		}
++		fh.streamReaders.Add(1)
++		fh.mu.Unlock()
++		n, err = stream.ReadAt(b, off)
++		fh.streamReaders.Done() // before taking the lock: _closeStream waits for this holding it
++		fh.mu.Lock()
++		return n, err
++	}
+ 	if err = fh.openPending(); err != nil {
+ 		return n, err
+ 	}
+diff --git a/vfs/vfscache/item.go b/vfs/vfscache/item.go
+index b76688d..94cc6b1 100644
+--- a/vfs/vfscache/item.go
++++ b/vfs/vfscache/item.go
+@@ -1349,6 +1349,15 @@ func (item *Item) WriteAt(b []byte, off int64) (n int, err error) {
+ func (item *Item) WriteAtNoOverwrite(b []byte, off int64) (n int, skipped int, err error) {
+ 	item.mu.Lock()
+ 
++	// Citadel: the file may have been made shorter since the download
++	// started. Don't bring back what was cut off.
++	beyond := 0
++	if size, sizeErr := item._getSize(); sizeErr == nil && off+int64(len(b)) > size {
++		keep := max(size-off, 0)
++		beyond = len(b) - int(keep)
++		b = b[:keep]
++	}
++
+ 	var (
+ 		// Range we wish to write
+ 		r = ranges.Range{Pos: off, Size: int64(len(b))}
+@@ -1389,6 +1398,10 @@ func (item *Item) WriteAtNoOverwrite(b []byte, off int64) (n int, skipped int, e
+ 			break
+ 		}
+ 	}
++	if err == nil {
++		n += beyond
++		skipped += beyond
++	}
+ 	item.mu.Unlock()
+ 	return n, skipped, err
+ }

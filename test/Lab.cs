@@ -438,6 +438,7 @@ namespace CitadelLab
 
     static class Tools
     {
+        /// <summary>The ordinary rclone: test servers and comparisons.</summary>
         public static string Rclone = Path.Combine(Environment.SystemDirectory, "rclone.exe");
         public static string SshDir = Path.Combine(Environment.SystemDirectory, "OpenSSH");
         public static string OpenSsl = @"C:\Program Files\Git\usr\bin\openssl.exe";

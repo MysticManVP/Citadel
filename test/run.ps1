@@ -5,6 +5,7 @@
 # all.ps1 runs everything that way.
 param([string]$Filter, [switch]$Quick, [string]$Engine, [ValidateSet(0, 1, 2)][int]$Slot = 0)
 $env:LAB_SLOT = $Slot
+if (-not $env:LAB_ENGINE) { $env:LAB_ENGINE = Join-Path (Split-Path $PSScriptRoot) 'engine\bin\rclone.exe' }
 $ErrorActionPreference = 'Stop'
 $test = $PSScriptRoot
 $src = Join-Path (Split-Path $test) 'src'

@@ -76,12 +76,16 @@ got it. Compare its SHA-256 with the one the person who built it published.
 
 ## Building
 
-You need Visual Studio 2019 or later (or its Build Tools) with C#, a copy of `rclone.exe`
-(developed with v1.69.1), and WinFsp installed or its official MSI. Nothing is downloaded.
+You need Visual Studio 2019 or later (or its Build Tools) with C#, and WinFsp installed or its
+official MSI. The engine is rclone 1.69.1 with a small change (`engine\citadel.patch`): files that a
+program opens for writing but only reads, as Windows does to move one, are streamed instead of stored
+on the PC first. Build it once with git and Go; that downloads rclone's source. `build.ps1` itself
+downloads nothing.
 
 ```powershell
+.\engine\build-engine.ps1
 .\build.ps1
-.\build.ps1 -Rclone C:\tools\rclone.exe -WinFspMsi C:\tools\winfsp.msi
+.\build.ps1 -WinFspMsi C:\tools\winfsp.msi
 ```
 
 The result is `dist\Citadel.exe`. The build stops if the WinFsp MSI is not validly signed by

@@ -255,8 +255,17 @@ namespace Citadel
                         source.CopyTo(f);
                     if (!Matches(tmp, expected))
                         throw new IOException("The drive engine could not be unpacked correctly. Check free disk space and antivirus quarantine.");
-                    try { ReplaceFile(tmp, target); }
-                    catch (IOException) { if (!Matches(target, expected)) throw; }   // another instance got there first
+                    // Antivirus likes to hold on to programs that are new or in use for a moment.
+                    for (var sw = System.Diagnostics.Stopwatch.StartNew(); ; System.Threading.Thread.Sleep(300))
+                    {
+                        try { ReplaceFile(tmp, target); break; }
+                        catch (Exception e)
+                        {
+                            if (!(e is IOException || e is UnauthorizedAccessException)) throw;
+                            if (Matches(target, expected)) break;   // another instance got there first
+                            if (sw.ElapsedMilliseconds > 10000) throw;
+                        }
+                    }
                 }
                 finally { TryDeleteFile(tmp); }
             }
